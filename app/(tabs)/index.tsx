@@ -65,10 +65,23 @@ function getDiningStatus(): { name: string; open: boolean } {
   return { name: "Connection Cafe", open: hour >= 7 && hour <= 22 };
 }
 
+function estimateCampusActivity(): string {
+  const hour = new Date().getHours();
+  const day = new Date().getDay();
+
+  if (day === 0 || day === 6) return "Low";
+  if ((hour >= 10 && hour <= 14) || (hour >= 16 && hour <= 18)) return "High";
+  if ((hour >= 8 && hour < 10) || (hour > 14 && hour < 16) || (hour > 18 && hour <= 20)) {
+    return "Moderate";
+  }
+  return "Low";
+}
+
 export default function HomeScreen() {
   const router = useRouter();
   const { palette } = useAppTheme();
   const [user, setUser] = useState<any>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [mavPoints, setMavPoints] = useState(0);
   const [menuVisible, setMenuVisible] = useState(false);
   const [slideAnim] = useState(new Animated.Value(-280));
@@ -81,7 +94,10 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => setUser(nextUser));
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
     return unsubscribe;
   }, []);
 
@@ -92,16 +108,28 @@ export default function HomeScreen() {
     }
 
     const userRef = doc(db, "users", user.uid);
-    const unsubscribe = onSnapshot(userRef, (snapshot) => {
-      if (snapshot.exists()) {
-        setMavPoints(snapshot.data().points || 0);
+    const unsubscribe = onSnapshot(
+      userRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setMavPoints(snapshot.data().points || 0);
+        }
+      },
+      () => {
+        setMavPoints(0);
       }
-    });
+    );
 
     return unsubscribe;
   }, [user]);
 
   useEffect(() => {
+    if (!authReady) return;
+    if (!user || user.isAnonymous) {
+      setCampusActivity(estimateCampusActivity());
+      return;
+    }
+
     const oneHourAgo = new Date();
     oneHourAgo.setHours(oneHourAgo.getHours() - 1);
 
@@ -111,15 +139,21 @@ export default function HomeScreen() {
       orderBy("createdAt", "desc")
     );
 
-    const unsubscribe = onSnapshot(reportQuery, (snapshot) => {
-      const count = snapshot.size;
-      if (count >= 10) setCampusActivity("High");
-      else if (count >= 4) setCampusActivity("Moderate");
-      else setCampusActivity("Low");
-    });
+    const unsubscribe = onSnapshot(
+      reportQuery,
+      (snapshot) => {
+        const count = snapshot.size;
+        if (count >= 10) setCampusActivity("High");
+        else if (count >= 4) setCampusActivity("Moderate");
+        else setCampusActivity("Low");
+      },
+      () => {
+        setCampusActivity(estimateCampusActivity());
+      }
+    );
 
     return unsubscribe;
-  }, []);
+  }, [authReady, user]);
 
   const openMenu = () => {
     setMenuVisible(true);

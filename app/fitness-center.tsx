@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { onAuthStateChanged } from "firebase/auth";
 import {
     addDoc,
     collection,
@@ -97,15 +98,28 @@ function getEstimatedLevel(hour: number): CrowdLevel {
 
 export default function FitnessCenterScreen() {
   const router = useRouter();
-  const user = auth.currentUser;
+  const [user, setUser] = useState(auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
   const isGuest = user?.isAnonymous;
 
   const [zoneLevels, setZoneLevels] = useState<Record<string, CrowdLevel>>({});
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>("--");
 
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+
+    return unsubscribe;
+  }, []);
+
   // Listen for real-time gym reports from last 2 hours
   useEffect(() => {
+    if (!authReady) return;
+    if (!user || user.isAnonymous) return;
+
     const twoHoursAgo = new Date();
     twoHoursAgo.setHours(twoHoursAgo.getHours() - 2);
 
@@ -115,31 +129,37 @@ export default function FitnessCenterScreen() {
       orderBy("timestamp", "desc")
     );
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const latestByZone: Record<string, CrowdLevel> = {};
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const latestByZone: Record<string, CrowdLevel> = {};
 
-      snapshot.forEach((doc) => {
-        const data = doc.data() as ZoneReport;
-        // Keep only the most recent report per zone
-        if (!latestByZone[data.zoneId]) {
-          latestByZone[data.zoneId] = data.crowdLevel;
-        }
-      });
+        snapshot.forEach((doc) => {
+          const data = doc.data() as ZoneReport;
+          // Keep only the most recent report per zone
+          if (!latestByZone[data.zoneId]) {
+            latestByZone[data.zoneId] = data.crowdLevel;
+          }
+        });
 
-      // Fill missing zones with time-based estimates
-      const hour = new Date().getHours();
-      for (const zone of gymZones) {
-        if (!latestByZone[zone.id]) {
-          latestByZone[zone.id] = getEstimatedLevel(hour);
+        // Fill missing zones with time-based estimates
+        const hour = new Date().getHours();
+        for (const zone of gymZones) {
+          if (!latestByZone[zone.id]) {
+            latestByZone[zone.id] = getEstimatedLevel(hour);
+          }
         }
+
+        setZoneLevels(latestByZone);
+        setLastUpdated(new Date().toLocaleTimeString());
+      },
+      () => {
+        // Keep estimate-based levels when live reads are unavailable.
       }
-
-      setZoneLevels(latestByZone);
-      setLastUpdated(new Date().toLocaleTimeString());
-    });
+    );
 
     return unsubscribe;
-  }, []);
+  }, [authReady, user]);
 
   // Initialize with time-based estimates if no Firestore data yet
   useEffect(() => {

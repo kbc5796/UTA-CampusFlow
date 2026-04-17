@@ -1,4 +1,5 @@
 import { AppBackground } from "@/components/app-background";
+import { CollectiblePreview } from "@/components/collectible-preview";
 import { useAppTheme } from "@/components/app-theme-provider";
 import {
   BACKGROUND_THEMES,
@@ -11,13 +12,12 @@ import {
   FRAME_ITEMS,
   getBadgeById,
   getFrameById,
+  getIdentityItem,
   getIdentityTierLabel,
   getTitleById,
   TITLE_ITEMS,
-  type BadgeItem,
-  type FrameItem,
+  type IdentityItem,
   type IdentityKind,
-  type TitleItem,
 } from "@/constants/gamification";
 import { auth, db } from "@/firebase/firebase";
 import {
@@ -46,7 +46,6 @@ const { width } = Dimensions.get("window");
 const SWATCH_SIZE = (width - 64) / 4;
 
 type ShopMode = "themes" | "identity";
-type IdentityItem = BadgeItem | TitleItem | FrameItem;
 
 export default function ShopScreen() {
   const { palette, currentTheme, selectedThemeId, unlockedThemes, setPreviewThemeId, isPreviewing } =
@@ -111,6 +110,9 @@ export default function ShopScreen() {
   const selectedBadge = getBadgeById(typeof profile.selectedBadge === "string" ? profile.selectedBadge : null);
   const selectedTitle = getTitleById(typeof profile.selectedTitle === "string" ? profile.selectedTitle : null);
   const selectedFrame = getFrameById(typeof profile.selectedFrame === "string" ? profile.selectedFrame : null);
+  const ownedBadgeItems = BADGE_ITEMS.filter((item) => unlockedBadges.includes(item.id));
+  const ownedTitleItems = TITLE_ITEMS.filter((item) => unlockedTitles.includes(item.id));
+  const ownedFrameItems = FRAME_ITEMS.filter((item) => unlockedFrames.includes(item.id));
   const displayName =
     typeof profile.leaderboardName === "string" && profile.leaderboardName.trim()
       ? profile.leaderboardName
@@ -194,14 +196,17 @@ export default function ShopScreen() {
     return (
       <View key={item.id} style={[styles.itemCard, { backgroundColor: palette.inputBackground, borderColor: palette.border }]}>
         <View style={styles.itemHead}>
-          <View style={{ flex: 1 }}>
+          <View style={styles.itemCopy}>
             <Text style={[styles.itemTitle, { color: palette.text }]}>{item.name}</Text>
             <Text style={[styles.itemDesc, { color: palette.mutedText }]}>{item.description}</Text>
           </View>
-          <View style={[styles.pill, { backgroundColor: palette.surfaceAlt }]}>
-            <Text style={[styles.pillText, { color: palette.accentStrong }]}>
-              {item.price === 0 ? getIdentityTierLabel(item.tier) : `${item.price} pts`}
-            </Text>
+          <View style={styles.previewColumn}>
+            <CollectiblePreview art={item.art} kind={kind} label={item.previewLabel} size={82} />
+            <View style={[styles.previewMetaPill, { backgroundColor: palette.surfaceAlt }]}>
+              <Text style={[styles.previewMetaText, { color: palette.accentStrong }]}>
+                {item.price === 0 ? getIdentityTierLabel(item.tier) : `${item.price} pts`}
+              </Text>
+            </View>
           </View>
         </View>
         <TouchableOpacity
@@ -215,6 +220,120 @@ export default function ShopScreen() {
       </View>
     );
   };
+
+  const renderAchievementCard = (achievement: (typeof ACHIEVEMENTS)[number]) => {
+    const unlocked = unlockedAchievements.includes(achievement.id);
+    const rewardItem = achievement.reward
+      ? getIdentityItem(achievement.reward.kind, achievement.reward.itemId)
+      : null;
+
+    return (
+      <View
+        key={achievement.id}
+        style={[
+          styles.itemCard,
+          {
+            backgroundColor: unlocked ? palette.surfaceAlt : palette.inputBackground,
+            borderColor: unlocked ? palette.accent : palette.border,
+          },
+        ]}>
+        <View style={styles.itemHead}>
+          <View style={styles.itemCopy}>
+            <Text style={[styles.itemTitle, { color: palette.text }]}>{achievement.name}</Text>
+            <Text style={[styles.itemDesc, { color: palette.mutedText }]}>{achievement.description}</Text>
+            <Text style={[styles.achievementText, { color: palette.mutedText }]}>
+              {unlocked ? "Unlocked" : achievement.requirementLabel}
+            </Text>
+          </View>
+          <View style={styles.previewColumn}>
+            <CollectiblePreview
+              art={achievement.art}
+              kind="achievement"
+              label={achievement.previewLabel}
+              size={82}
+            />
+            <View style={[styles.previewMetaPill, { backgroundColor: palette.surfaceAlt }]}>
+              <Text
+                style={[
+                  styles.previewMetaText,
+                  { color: unlocked ? palette.accent : palette.accentStrong },
+                ]}>
+                {unlocked ? "Done" : achievement.requirementLabel}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {rewardItem && (
+          <View style={[styles.rewardRow, { backgroundColor: palette.surfaceAlt }]}>
+            <CollectiblePreview
+              art={rewardItem.art}
+              kind={rewardItem.kind}
+              label={rewardItem.previewLabel}
+              size={42}
+            />
+            <View style={styles.rewardCopy}>
+              <Text style={[styles.rewardTitle, { color: palette.text }]}>Reward</Text>
+              <Text style={[styles.rewardMeta, { color: palette.mutedText }]}>{rewardItem.name}</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderInventoryGroup = (
+    label: string,
+    kind: IdentityKind,
+    items: IdentityItem[],
+    selectedId: string
+  ) => (
+    <View style={styles.inventoryGroup}>
+      <View style={styles.inventoryHeader}>
+        <Text style={[styles.inventoryTitle, { color: palette.text }]}>{label}</Text>
+        <Text style={[styles.inventoryCount, { color: palette.mutedText }]}>{items.length} owned</Text>
+      </View>
+      <View style={styles.inventoryGrid}>
+        {items.map((item) => {
+          const equipped = item.id === selectedId;
+          const busy = workingKey === `${kind}:${item.id}`;
+
+          return (
+            <TouchableOpacity
+              key={`${kind}:${item.id}`}
+              style={[
+                styles.inventoryCard,
+                {
+                  backgroundColor: equipped ? palette.surfaceAlt : palette.inputBackground,
+                  borderColor: equipped ? palette.accent : palette.border,
+                },
+              ]}
+              activeOpacity={0.88}
+              disabled={equipped || busy}
+              onPress={() => handleIdentity(kind, item, true)}>
+              <CollectiblePreview art={item.art} kind={kind} label={item.previewLabel} size={60} />
+              <Text style={[styles.inventoryName, { color: palette.text }]} numberOfLines={2}>
+                {item.name}
+              </Text>
+              <View
+                style={[
+                  styles.inventoryStatusPill,
+                  { backgroundColor: equipped ? palette.accent : palette.surfaceAlt },
+                ]}>
+                <Text
+                  style={[
+                    styles.inventoryStatusText,
+                    { color: equipped ? palette.accentText : palette.text },
+                  ]}>
+                  {busy ? "Saving..." : equipped ? "Equipped" : "Owned"}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
 
   const themeOwned = unlockedThemes.includes(highlightedTheme.id);
   const themeApplied = selectedThemeId === highlightedTheme.id;
@@ -257,6 +376,11 @@ export default function ShopScreen() {
             <LinearGradient colors={selectedFrame.borderColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.identityShell}>
               <View style={[styles.identityInner, { backgroundColor: palette.inputBackground }]}>
                 <Text style={[styles.identityName, { color: palette.text }]}>{displayName}</Text>
+                <View style={styles.heroCollectibles}>
+                  <CollectiblePreview art={selectedBadge.art} kind="badge" label={selectedBadge.previewLabel} size={68} />
+                  <CollectiblePreview art={selectedTitle.art} kind="title" label={selectedTitle.previewLabel} size={68} />
+                  <CollectiblePreview art={selectedFrame.art} kind="frame" label={selectedFrame.previewLabel} size={68} />
+                </View>
                 <View style={styles.inlineRow}>
                   <View style={[styles.inlineChip, { backgroundColor: selectedTitle.backgroundColor }]}><Text style={[styles.inlineChipText, { color: selectedTitle.textColor }]}>{selectedTitle.name}</Text></View>
                   <View style={[styles.inlineChip, { backgroundColor: selectedBadge.backgroundColor }]}><Text style={[styles.inlineChipText, { color: selectedBadge.textColor }]}>{selectedBadge.name}</Text></View>
@@ -270,6 +394,18 @@ export default function ShopScreen() {
             </LinearGradient>
           )}
         </View>
+
+        {mode === "identity" && (
+          <View style={[styles.section, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+            <Text style={[styles.sectionTitle, { color: palette.text }]}>Your inventory</Text>
+            <Text style={[styles.inventoryHint, { color: palette.mutedText }]}>
+              Owned identity items live here. Equipped items are marked, and you can tap owned ones to switch fast.
+            </Text>
+            {renderInventoryGroup("Badges", "badge", ownedBadgeItems, selectedBadge.id)}
+            {renderInventoryGroup("Titles", "title", ownedTitleItems, selectedTitle.id)}
+            {renderInventoryGroup("Frames", "frame", ownedFrameItems, selectedFrame.id)}
+          </View>
+        )}
 
         {mode === "themes" ? (
           <>
@@ -305,13 +441,7 @@ export default function ShopScreen() {
             <View style={[styles.section, { backgroundColor: palette.surface, borderColor: palette.border }]}><Text style={[styles.sectionTitle, { color: palette.text }]}>Frames</Text>{FRAME_ITEMS.map((item) => renderIdentityCard("frame", item, selectedFrame.id, unlockedFrames))}</View>
             <View style={[styles.section, { backgroundColor: palette.surface, borderColor: palette.border }]}>
               <Text style={[styles.sectionTitle, { color: palette.text }]}>Achievements & streaks</Text>
-              {ACHIEVEMENTS.map((achievement) => (
-                <View key={achievement.id} style={[styles.itemCard, { backgroundColor: unlockedAchievements.includes(achievement.id) ? palette.surfaceAlt : palette.inputBackground, borderColor: unlockedAchievements.includes(achievement.id) ? palette.accent : palette.border }]}>
-                  <Text style={[styles.itemTitle, { color: palette.text }]}>{achievement.name}</Text>
-                  <Text style={[styles.itemDesc, { color: palette.mutedText }]}>{achievement.description}</Text>
-                  <Text style={[styles.achievementText, { color: palette.mutedText }]}>{unlockedAchievements.includes(achievement.id) ? "Unlocked" : achievement.requirementLabel}{achievement.reward ? ` • reward: ${achievement.reward.itemId.replace(/-/g, " ")}` : ""}</Text>
-                </View>
-              ))}
+              {ACHIEVEMENTS.map(renderAchievementCard)}
             </View>
           </>
         )}
@@ -340,6 +470,7 @@ const styles = StyleSheet.create({
   identityShell: { borderRadius: 20, padding: 1.5 },
   identityInner: { borderRadius: 19, padding: 14 },
   identityName: { fontSize: 21, fontWeight: "800", marginBottom: 8 },
+  heroCollectibles: { flexDirection: "row", gap: 8, marginBottom: 12 },
   inlineRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 12 },
   inlineChip: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   inlineChipText: { fontSize: 11, fontWeight: "800" },
@@ -349,15 +480,33 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 11, marginTop: 2 },
   section: { borderRadius: 20, borderWidth: 1, padding: 14, marginBottom: 14 },
   sectionTitle: { fontSize: 18, fontWeight: "800", marginBottom: 10 },
+  inventoryHint: { fontSize: 12, lineHeight: 18, marginBottom: 14 },
+  inventoryGroup: { marginBottom: 14 },
+  inventoryHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  inventoryTitle: { fontSize: 14, fontWeight: "800" },
+  inventoryCount: { fontSize: 12, fontWeight: "700" },
+  inventoryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  inventoryCard: { width: "31%", minWidth: 96, borderRadius: 16, borderWidth: 1, paddingVertical: 12, paddingHorizontal: 8, alignItems: "center", gap: 8 },
+  inventoryName: { fontSize: 11, fontWeight: "800", textAlign: "center", lineHeight: 15, minHeight: 30 },
+  inventoryStatusPill: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
+  inventoryStatusText: { fontSize: 10, fontWeight: "800" },
   swatchGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   swatch: { height: SWATCH_SIZE * 0.85, borderRadius: 14, borderWidth: 2, justifyContent: "flex-end", padding: 8 },
   swatchText: { alignSelf: "flex-end", color: "#FFFFFF", fontSize: 11, fontWeight: "700", backgroundColor: "rgba(0,0,0,0.28)", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
   row: { flexDirection: "row", gap: 10, marginTop: 12 },
   itemCard: { borderRadius: 16, borderWidth: 1, padding: 14, marginBottom: 10 },
-  itemHead: { flexDirection: "row", gap: 10, marginBottom: 10 },
+  itemHead: { flexDirection: "row", gap: 12, marginBottom: 10, alignItems: "flex-start" },
+  itemCopy: { flex: 1, minWidth: 0 },
+  previewColumn: { width: 94, alignItems: "center", gap: 8 },
+  previewMetaPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  previewMetaText: { fontSize: 11, fontWeight: "800", textAlign: "center" },
   itemTitle: { fontSize: 15, fontWeight: "800", marginBottom: 4 },
   itemDesc: { fontSize: 12, lineHeight: 18 },
   actionBtn: { flex: 1.1, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingVertical: 13, paddingHorizontal: 14 },
   actionBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
   achievementText: { fontSize: 12, lineHeight: 18, marginTop: 8 },
+  rewardRow: { marginTop: 8, borderRadius: 14, padding: 10, flexDirection: "row", alignItems: "center", gap: 10 },
+  rewardCopy: { flex: 1 },
+  rewardTitle: { fontSize: 12, fontWeight: "800", marginBottom: 2 },
+  rewardMeta: { fontSize: 12, lineHeight: 17 },
 });

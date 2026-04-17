@@ -20,6 +20,7 @@ import {
   query,
   where,
 } from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -126,7 +127,8 @@ function PulsingDot({ color }: { color: string }) {
 
 export default function MapScreen() {
   const { palette } = useAppTheme();
-  const user = auth.currentUser;
+  const [user, setUser] = useState(auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
   const [crowdMap, setCrowdMap] = useState<
     Record<string, { overall: AggregatedReportSummary; floors?: Partial<Record<number, AggregatedReportSummary>> }>
   >({});
@@ -136,6 +138,21 @@ export default function MapScreen() {
   const [showHeatmap, setShowHeatmap] = useState(false);
 
   useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user || user.isAnonymous) {
+      setCrowdMap({});
+      return;
+    }
+
     const lookback = new Date();
     lookback.setHours(lookback.getHours() - CAMPUS_SURVEY_REPORT_WINDOW_HOURS);
 
@@ -145,16 +162,22 @@ export default function MapScreen() {
       orderBy("createdAt", "desc")
     );
 
-    const unsubscribe = onSnapshot(reportQuery, (snapshot) => {
-      const reports = snapshot.docs
-        .map((docSnap) => normalizeCampusReport(docSnap.data() as Record<string, unknown>))
-        .filter((report): report is NonNullable<typeof report> => report !== null);
+    const unsubscribe = onSnapshot(
+      reportQuery,
+      (snapshot) => {
+        const reports = snapshot.docs
+          .map((docSnap) => normalizeCampusReport(docSnap.data() as Record<string, unknown>))
+          .filter((report): report is NonNullable<typeof report> => report !== null);
 
-      setCrowdMap(aggregateCampusReports(reports));
-    });
+        setCrowdMap(aggregateCampusReports(reports));
+      },
+      () => {
+        setCrowdMap({});
+      }
+    );
 
     return unsubscribe;
-  }, []);
+  }, [authReady, user]);
 
   const filteredLocations = useMemo(() => {
     if (filter === "all") return CAMPUS_SURVEY_LOCATIONS;
@@ -197,7 +220,9 @@ export default function MapScreen() {
           <Text style={[styles.subtitle, { color: palette.mutedText }]}>
             Recent reports are combined into one live campus view, with newer reports weighted more
             heavily.
-            {user?.isAnonymous ? " Guest mode can still browse the live map." : ""}
+            {user?.isAnonymous
+              ? " Guest mode shows time-based estimates until you sign in."
+              : ""}
           </Text>
 
           <View style={[styles.legend, { backgroundColor: palette.surface }]}>

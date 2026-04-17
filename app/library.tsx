@@ -1,5 +1,6 @@
 // app/library.tsx — Central Library floor-by-floor noise & crowd tracker
 import { useRouter } from "expo-router";
+import { onAuthStateChanged } from "firebase/auth";
 import {
     addDoc,
     collection,
@@ -219,7 +220,8 @@ function normalizeOccupancy(raw: string): OccupancyLevel {
 
 export default function LibraryScreen() {
   const router = useRouter();
-  const user = auth.currentUser;
+  const [user, setUser] = useState(auth.currentUser);
+  const [authReady, setAuthReady] = useState(false);
   const isGuest = user?.isAnonymous;
 
   const [selectedFloor, setSelectedFloor] = useState(1);
@@ -234,6 +236,15 @@ export default function LibraryScreen() {
   const [reportOccupancy, setReportOccupancy] = useState<OccupancyLevel | "">("");
   const [reportStep, setReportStep] = useState(0); // 0=noise, 1=occupancy
   const [cooldownMins, setCooldownMins] = useState(0);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+
+    return unsubscribe;
+  }, []);
 
   // Initialize estimates
   useEffect(() => {
@@ -257,6 +268,9 @@ export default function LibraryScreen() {
 
   // Listen for library reports from Firestore
   useEffect(() => {
+    if (!authReady) return;
+    if (!user || user.isAnonymous) return;
+
     const twoHoursAgo = new Date();
     twoHoursAgo.setHours(twoHoursAgo.getHours() - 2);
     const q = query(
@@ -264,71 +278,87 @@ export default function LibraryScreen() {
       where("createdAt", ">=", twoHoursAgo),
       orderBy("createdAt", "desc")
     );
-    const unsub = onSnapshot(q, (snapshot) => {
-      const byFloor: Record<number, { noises: string[]; occupancies: string[] }> = {};
-      snapshot.forEach((d) => {
-        const data = d.data();
-        const fid = data.floor as number;
-        if (!byFloor[fid]) byFloor[fid] = { noises: [], occupancies: [] };
-        if (data.noiseLevel) byFloor[fid].noises.push(data.noiseLevel);
-        if (data.occupancyLevel) byFloor[fid].occupancies.push(data.occupancyLevel);
-      });
-      setFloorData((prev) => {
-        const updated = { ...prev };
-        for (const f of floors) {
-          if (byFloor[f.id] && byFloor[f.id].noises.length > 0) {
-            const noises = byFloor[f.id].noises.map(normalizeNoise);
-            const occupancies = byFloor[f.id].occupancies.map(normalizeOccupancy);
-            // Most common noise
-            const noiseCounts: Record<string, number> = {};
-            noises.forEach((n) => (noiseCounts[n] = (noiseCounts[n] || 0) + 1));
-            const topNoise = Object.entries(noiseCounts).sort((a, b) => b[1] - a[1])[0][0] as NoiseLevel;
-            // Most common occupancy
-            const occCounts: Record<string, number> = {};
-            occupancies.forEach((o) => (occCounts[o] = (occCounts[o] || 0) + 1));
-            const topOcc = Object.entries(occCounts).sort((a, b) => b[1] - a[1])[0][0] as OccupancyLevel;
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const byFloor: Record<number, { noises: string[]; occupancies: string[] }> = {};
+        snapshot.forEach((d) => {
+          const data = d.data();
+          const fid = data.floor as number;
+          if (!byFloor[fid]) byFloor[fid] = { noises: [], occupancies: [] };
+          if (data.noiseLevel) byFloor[fid].noises.push(data.noiseLevel);
+          if (data.occupancyLevel) byFloor[fid].occupancies.push(data.occupancyLevel);
+        });
+        setFloorData((prev) => {
+          const updated = { ...prev };
+          for (const f of floors) {
+            if (byFloor[f.id] && byFloor[f.id].noises.length > 0) {
+              const noises = byFloor[f.id].noises.map(normalizeNoise);
+              const occupancies = byFloor[f.id].occupancies.map(normalizeOccupancy);
+              // Most common noise
+              const noiseCounts: Record<string, number> = {};
+              noises.forEach((n) => (noiseCounts[n] = (noiseCounts[n] || 0) + 1));
+              const topNoise = Object.entries(noiseCounts).sort((a, b) => b[1] - a[1])[0][0] as NoiseLevel;
+              // Most common occupancy
+              const occCounts: Record<string, number> = {};
+              occupancies.forEach((o) => (occCounts[o] = (occCounts[o] || 0) + 1));
+              const topOcc = Object.entries(occCounts).sort((a, b) => b[1] - a[1])[0][0] as OccupancyLevel;
 
-            updated[f.id] = {
-              noise: topNoise,
-              occupancy: topOcc,
-              reportCount: byFloor[f.id].noises.length,
-            };
-          } else if (!updated[f.id]) {
-            updated[f.id] = {
-              noise: estimateNoise(f.id),
-              occupancy: estimateOccupancy(f.id),
-              reportCount: 0,
-            };
+              updated[f.id] = {
+                noise: topNoise,
+                occupancy: topOcc,
+                reportCount: byFloor[f.id].noises.length,
+              };
+            } else if (!updated[f.id]) {
+              updated[f.id] = {
+                noise: estimateNoise(f.id),
+                occupancy: estimateOccupancy(f.id),
+                reportCount: 0,
+              };
+            }
           }
-        }
-        return updated;
-      });
-    });
+          return updated;
+        });
+      },
+      () => {
+        // Keep the estimate-based view when guest access or rules block reads.
+      }
+    );
     return unsub;
-  }, []);
+  }, [authReady, user]);
 
   // Listen for study room updates
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, "libraryRooms"), (snapshot) => {
-      setRoomStatuses((prev) => {
-        const updated = { ...prev };
-        snapshot.forEach((d) => {
-          const data = d.data();
-          if (data.roomId && data.status) {
-            updated[data.roomId] = {
-              status: data.status as RoomStatus,
-              until: data.until || undefined,
-            };
-          }
+    if (!authReady) return;
+    if (!user || user.isAnonymous) return;
+
+    const unsub = onSnapshot(
+      collection(db, "libraryRooms"),
+      (snapshot) => {
+        setRoomStatuses((prev) => {
+          const updated = { ...prev };
+          snapshot.forEach((d) => {
+            const data = d.data();
+            if (data.roomId && data.status) {
+              updated[data.roomId] = {
+                status: data.status as RoomStatus,
+                until: data.until || undefined,
+              };
+            }
+          });
+          return updated;
         });
-        return updated;
-      });
-    });
+      },
+      () => {
+        // Keep estimate-based room states when live reads are unavailable.
+      }
+    );
     return unsub;
-  }, []);
+  }, [authReady, user]);
 
   // Cooldown check
   useEffect(() => {
+    if (!authReady) return;
     if (!user || isGuest) return;
     const check = async () => {
       try {
@@ -345,7 +375,7 @@ export default function LibraryScreen() {
     check();
     const interval = setInterval(check, 15000);
     return () => clearInterval(interval);
-  }, [isGuest, user]);
+  }, [authReady, isGuest, user]);
 
   const currentFloor = useMemo(() => floors.find((f) => f.id === selectedFloor)!, [selectedFloor]);
   const currentData = floorData[selectedFloor];
